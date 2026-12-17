@@ -318,17 +318,39 @@ async function downloadPluggyAiTransactions(
   return retVal;
 }
 
-async function downloadAkahuTransactions(
+function downloadAkahuTransactions(acctId: AccountEntity['id'], since: string) {
+  return downloadTokenBasedTransactions(
+    'Akahu',
+    getServer().AKAHU_SERVER,
+    acctId,
+    since,
+  );
+}
+
+function downloadPlaidTransactions(acctId: AccountEntity['id'], since: string) {
+  return downloadTokenBasedTransactions(
+    'Plaid',
+    getServer().PLAID_SERVER,
+    acctId,
+    since,
+  );
+}
+
+// Downloads from a provider whose credentials live on the sync server, so
+// the request only needs the account id and the start date.
+async function downloadTokenBasedTransactions(
+  providerName: string,
+  serverUrl: string,
   acctId: AccountEntity['id'],
   since: string,
 ) {
   const userToken = await asyncStorage.getItem('user-token');
   if (!userToken) return;
 
-  logger.log('Pulling transactions from Akahu');
+  logger.log(`Pulling transactions from ${providerName}`);
 
   const res = await post(
-    getServer().AKAHU_SERVER + '/transactions',
+    serverUrl + '/transactions',
     {
       accountId: acctId,
       startDate: since,
@@ -1189,7 +1211,10 @@ async function processBankSyncDownload(
         return total - amountToInteger(trans.transactionAmount.amount);
       }, currentBalance);
       balanceToUse = previousBalance;
-    } else if (acctRow.account_sync_source === 'akahu') {
+    } else if (
+      acctRow.account_sync_source === 'akahu' ||
+      acctRow.account_sync_source === 'plaid'
+    ) {
       const currentBalance = download.startingBalance;
       const previousBalance = transactions.reduce(
         (total, trans) =>
@@ -1297,6 +1322,8 @@ export async function syncAccount(
     );
   } else if (acctRow.account_sync_source === 'akahu') {
     download = await downloadAkahuTransactions(acctId, syncStartDate);
+  } else if (acctRow.account_sync_source === 'plaid') {
+    download = await downloadPlaidTransactions(acctId, syncStartDate);
   } else if (acctRow.account_sync_source === 'goCardless') {
     download = await downloadGoCardlessTransactions(
       userId,

@@ -19,6 +19,10 @@ export const SecretName = {
   pluggyai_itemIds: 'pluggyai_itemIds',
   akahu_userToken: 'akahu_userToken',
   akahu_appToken: 'akahu_appToken',
+  plaid_clientId: 'plaid_clientId',
+  plaid_secret: 'plaid_secret',
+  plaid_environment: 'plaid_environment',
+  plaid_accessTokens: 'plaid_accessTokens',
   enablebanking_applicationId: 'enablebanking_applicationId',
   enablebanking_secretKey: 'enablebanking_secretKey',
 };

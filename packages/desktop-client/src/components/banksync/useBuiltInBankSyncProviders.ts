@@ -15,6 +15,7 @@ import { useAkahuStatus } from '#hooks/useAkahuStatus';
 import { useCurrentAccess } from '#hooks/useCurrentAccess';
 import { useEnableBankingStatus } from '#hooks/useEnableBankingStatus';
 import { useGoCardlessStatus } from '#hooks/useGoCardlessStatus';
+import { usePlaidStatus } from '#hooks/usePlaidStatus';
 import { usePluggyAiStatus } from '#hooks/usePluggyAiStatus';
 import { useSimpleFinStatus } from '#hooks/useSimpleFinStatus';
 import { useSyncServerStatus } from '#hooks/useSyncServerStatus';
@@ -115,11 +116,13 @@ export function useBuiltInBankSyncProviders({
   const [loadingSimpleFinAccounts, setLoadingSimpleFinAccounts] =
     useState(false);
   const [loadingAkahuAccounts, setLoadingAkahuAccounts] = useState(false);
+  const [loadingPlaidAccounts, setLoadingPlaidAccounts] = useState(false);
 
   const { configuredGoCardless } = useGoCardlessStatus();
   const { simpleFinStatus, setSimpleFinStatus } = useSimpleFinStatus();
   const { pluggyAiStatus, setPluggyAiStatus } = usePluggyAiStatus();
   const { configuredAkahu } = useAkahuStatus();
+  const { configuredPlaid } = usePlaidStatus();
   const { configuredEnableBanking, isLoading: isEnableBankingLoading } =
     useEnableBankingStatus();
 
@@ -150,6 +153,16 @@ export function useBuiltInBankSyncProviders({
   if (configuredAkahu !== prevConfiguredAkahu) {
     setPrevConfiguredAkahu(configuredAkahu);
     setIsAkahuSetupComplete(configuredAkahu);
+  }
+
+  const [isPlaidSetupComplete, setIsPlaidSetupComplete] = useState<
+    boolean | null
+  >(configuredPlaid);
+  const [prevConfiguredPlaid, setPrevConfiguredPlaid] =
+    useState(configuredPlaid);
+  if (configuredPlaid !== prevConfiguredPlaid) {
+    setPrevConfiguredPlaid(configuredPlaid);
+    setIsPlaidSetupComplete(configuredPlaid);
   }
 
   const onGoCardlessInit = useCallback(() => {
@@ -223,6 +236,19 @@ export function useBuiltInBankSyncProviders({
           name: 'akahu-init',
           options: {
             onSuccess: () => setIsAkahuSetupComplete(true),
+          },
+        },
+      }),
+    );
+  }, [dispatch]);
+
+  const onPlaidInit = useCallback(() => {
+    dispatch(
+      pushModal({
+        modal: {
+          name: 'plaid-init',
+          options: {
+            onSuccess: () => setIsPlaidSetupComplete(true),
           },
         },
       }),
@@ -390,6 +416,25 @@ export function useBuiltInBankSyncProviders({
     } catch (error) {
       console.log(error);
       notifyResetFailure('Akahu', error);
+    }
+  }, [notifyResetFailure]);
+
+  const onPlaidReset = useCallback(async () => {
+    try {
+      for (const name of [
+        'plaid_clientId',
+        'plaid_secret',
+        'plaid_environment',
+        'plaid_accessTokens',
+      ]) {
+        await ensureSuccessResponse(
+          await send('secret-set', { name, value: null }),
+          `Failed to clear ${name}`,
+        );
+      }
+      setIsPlaidSetupComplete(false);
+    } catch (error) {
+      notifyResetFailure('Plaid', error);
     }
   }, [notifyResetFailure]);
 
@@ -653,12 +698,70 @@ export function useBuiltInBankSyncProviders({
     t,
   ]);
 
+  const onConnectPlaid = useCallback(async () => {
+    if (!isPlaidSetupComplete) {
+      onPlaidInit();
+      return;
+    }
+
+    if (loadingPlaidAccounts) {
+      return;
+    }
+
+    setLoadingPlaidAccounts(true);
+
+    try {
+      const results = await send('plaid-accounts');
+      if (results.error_code) {
+        throw new Error(results.error || results.error_code);
+      }
+      if ('error' in results && results.error) {
+        throw new Error(results.error);
+      }
+
+      dispatch(
+        pushModal({
+          modal: {
+            name: 'select-linked-accounts',
+            options: {
+              externalAccounts: results.accounts ?? [],
+              syncSource: 'plaid',
+              upgradingAccountId,
+            },
+          },
+        }),
+      );
+    } catch (error) {
+      dispatch(
+        addNotification({
+          notification: {
+            type: 'error',
+            title: t('Error when trying to contact Plaid'),
+            message: error instanceof Error ? error.message : String(error),
+            timeout: 5000,
+          },
+        }),
+      );
+      onPlaidInit();
+    }
+
+    setLoadingPlaidAccounts(false);
+  }, [
+    dispatch,
+    isPlaidSetupComplete,
+    loadingPlaidAccounts,
+    onPlaidInit,
+    upgradingAccountId,
+    t,
+  ]);
+
   const configuredProviders = {
     goCardless: Boolean(isGoCardlessSetupComplete),
     simpleFin: Boolean(simpleFinStatus.configured),
     pluggyai: Boolean(pluggyAiStatus.configured),
     enableBanking: Boolean(isEnableBankingSetupComplete),
     akahu: Boolean(isAkahuSetupComplete),
+    plaid: Boolean(isPlaidSetupComplete),
   } satisfies Record<BankSyncProviders, boolean>;
 
   const providers = useMemo<BuiltInBankSyncProviderState[]>(() => {
@@ -736,6 +839,22 @@ export function useBuiltInBankSyncProviders({
     });
 
     baseProviders.push({
+      id: 'plaid',
+      displayName: 'Plaid',
+      description: t(
+        'Link a bank account through Plaid using access tokens you created yourself.',
+      ),
+      isConfigured: configuredProviders.plaid,
+      credentialSource: 'global',
+      supportsPerBudgetFile: false,
+      canConfigure: canConfigureProviders,
+      isLoading: loadingPlaidAccounts,
+      onConfigure: onPlaidInit,
+      onLink: onConnectPlaid,
+      onReset: onPlaidReset,
+    });
+
+    baseProviders.push({
       id: 'enableBanking',
       displayName: 'Enable Banking',
       description: t(
@@ -761,19 +880,24 @@ export function useBuiltInBankSyncProviders({
     configuredProviders.pluggyai,
     configuredProviders.simpleFin,
     configuredProviders.akahu,
+    configuredProviders.plaid,
     pluggyAiStatus,
     simpleFinStatus,
     syncServerStatus,
     isEnableBankingLoading,
     loadingSimpleFinAccounts,
     loadingAkahuAccounts,
+    loadingPlaidAccounts,
     onConnectAkahu,
+    onConnectPlaid,
     onConnectEnableBanking,
     onConnectGoCardless,
     onConnectPluggyAi,
     onConnectSimpleFin,
     onAkahuInit,
     onAkahuReset,
+    onPlaidInit,
+    onPlaidReset,
     onEnableBankingInit,
     onEnableBankingReset,
     onGoCardlessInit,
